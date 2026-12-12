@@ -5,17 +5,34 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// How many threads each copying, hashing or compiling step spreads over: HORIZON_PREPARE_JOBS,
-/// else the processors (at most 8). With 1 the lanes run one after another too.
+/// else the processors (at most 8), or 1 on a device with less memory than [`LANES_MEMORY`].
+/// With 1 the lanes run one after another too.
 pub(crate) fn jobs() -> usize {
     std::env::var("HORIZON_PREPARE_JOBS")
         .ok()
         .and_then(|n| n.trim().parse::<usize>().ok())
         .filter(|n| *n > 0)
         .unwrap_or_else(|| {
+            if total_memory().is_some_and(|bytes| bytes < LANES_MEMORY) {
+                return 1;
+            }
             std::thread::available_parallelism()
                 .map_or(1, |n| n.get())
                 .min(8)
         })
+}
+
+/// Below this much memory the lanes run one after another. Each exporter JVM may grow to 2 GB
+/// (worker.rs), and the lanes run three or four of them at once: a Quest 1 (4 GB, 8 cores)
+/// froze or restarted during setup, a phone with more memory did not.
+const LANES_MEMORY: u64 = 6 << 30;
+
+/// The machine's memory (Linux and Android: /proc/meminfo's MemTotal), None elsewhere.
+fn total_memory() -> Option<u64> {
+    let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = info.lines().find(|l| l.starts_with("MemTotal:"))?;
+    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb * 1024)
 }
 
 /// `work` over every item on up to `jobs()` threads, the results in the items' order. The first
