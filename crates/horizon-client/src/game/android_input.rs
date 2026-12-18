@@ -249,6 +249,8 @@ static Y_LATCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 static SHIFT_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// VR: the hand strikes by itself (a blow into a block, a swing at a mob), for the arm's swing.
 static GESTURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// VR: a left-trigger use is picking along the left controller (`xr_left_use`).
+static AIM_LEFT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether a gesture (not the trigger) is attacking or mining now.
 pub(super) fn xr_gesture_active() -> bool {
@@ -740,15 +742,26 @@ impl super::Game<'_> {
         let aiming = bow.0 || bow.2.is_some_and(|t| now < t);
         aiming.then(|| [0, 1, 2].map(|i| eye[i] + bow.1[i] * 10.0))
     }
-    /// VR: where the game's pick points, along the right controller (the player faces where
-    /// the head looks). None while a swing or a bow turned the player to its target, whose
-    /// facing the pick then follows, or while the controller isn't tracked (the head's).
-    pub(super) fn xr_aim_dir(&self) -> Option<[f64; 3]> {
+    /// VR: where the game's pick starts and points: from the controller whose trigger went
+    /// down last (the one with the crosshair), along it; the left one during a left-trigger
+    /// use. None while a swing or a bow turned the player to its target, whose facing the
+    /// pick then follows, or while the controller isn't tracked (the head's).
+    pub(super) fn xr_aim(&self) -> Option<([f64; 3], [f64; 3])> {
         if !horizon_xr::active() || GESTURE.load(std::sync::atomic::Ordering::Relaxed) {
             return None;
         }
-        let (yaw, pitch) = horizon_xr::hand_angles(false)?;
-        Some(super::pick_view_vector(yaw, pitch))
+        let left = AIM_LEFT.load(std::sync::atomic::Ordering::Relaxed) || horizon_xr::active_hand_left();
+        self.xr_hand_ray(left)
+    }
+    /// VR: a ray from a controller, along it: from where the hand really is (with the
+    /// head's lean and crouch), not from the game's eyes.
+    fn xr_hand_ray(&self, left: bool) -> Option<([f64; 3], [f64; 3])> {
+        let (yaw, pitch) = horizon_xr::hand_angles(left)?;
+        let aim = if left { horizon_xr::Hand::LeftAim } else { horizon_xr::Hand::RightAim };
+        let hand = horizon_xr::last_hands()?[aim as usize]?;
+        let eye = self.eye_position()?;
+        let origin = [0, 1, 2].map(|i| eye[i] + f64::from(hand.offset[i]));
+        Some((origin, super::pick_view_vector(yaw, pitch)))
     }
     pub(super) fn xr_look(&mut self) {
         horizon_xr::set_menu(self.title.is_some() || self.screen != super::Screen::Playing);
@@ -801,12 +814,12 @@ impl super::Game<'_> {
         if pressed && let Some(slot) = horizon_xr::wrist_slot() {
             self.hotbar_presses.push(slot);
         }
-        // The player looks along the right hand; the left trigger's uses go along the left
-        // one (`xr_left_use`).
+        // The game picks along the hand whose trigger went down last (`xr_aim`); only its
+        // crosshair is drawn.
         let playing = self.screen == super::Screen::Playing && self.title.is_none();
-        let look_left = false;
-        // The crosshairs: the right hand's on the nearer of the block (lying on its face)
-        // and the mob the player picks; the left hand's on the block along it.
+        let look_left = horizon_xr::active_hand_left();
+        // The crosshairs: the active hand's on the nearer of the block (lying on its face)
+        // and the mob the player picks; the other hand's on the block along it.
         let aim = self.eye_position().and_then(|eye| {
             let hit = self.pick();
             let face = hit.map(|hit| glam::Vec3::new(hit.face[0] as f32, hit.face[1] as f32, hit.face[2] as f32));
@@ -827,9 +840,8 @@ impl super::Game<'_> {
                 normal,
             ))
         });
-        let other = self.eye_position().zip(horizon_xr::hand_angles(!look_left)).and_then(|(eye, (yaw, pitch))| {
-            let dir = super::pick_view_vector(yaw, pitch);
-            let hit = self.clip_ray(eye, dir, self.block_reach)?;
+        let other = self.eye_position().zip(self.xr_hand_ray(!look_left)).and_then(|(eye, (origin, dir))| {
+            let hit = self.clip_ray(origin, dir, self.block_reach)?;
             let at = hit.point;
             Some((
                 glam::Vec3::new((at[0] - eye[0]) as f32, (at[1] - eye[1]) as f32, (at[2] - eye[2]) as f32),
@@ -904,8 +916,8 @@ impl super::Game<'_> {
         }
     }
     /// VR: a use (the left trigger) goes along the left controller, for that moment only:
-    /// the player turns to it, picks again, uses, and turns back, so the right hand keeps
-    /// aiming and attacking meanwhile. Food at the mouth is eaten wherever the hand points.
+    /// the player turns to it (the use packet carries the facing), picks along it, uses,
+    /// and turns back. Food at the mouth is eaten wherever the hand points.
     pub(super) fn xr_left_use(&mut self, use_now: impl FnOnce(&mut Self)) {
         let angles = horizon_xr::hand_angles(true)
             .filter(|_| !EATING.load(std::sync::atomic::Ordering::Relaxed));
@@ -917,8 +929,10 @@ impl super::Game<'_> {
         let (old_hit, old_mob) = (self.tick_hit.take(), self.tick_mob.take());
         self.yaw = old_yaw + ((yaw - old_yaw + 180.0).rem_euclid(360.0) - 180.0);
         self.pitch = pitch.clamp(-90.0, 90.0);
+        AIM_LEFT.store(true, std::sync::atomic::Ordering::Relaxed);
         self.tick_hit = Some(self.pick());
         self.tick_mob = Some(self.mob_hit());
+        AIM_LEFT.store(false, std::sync::atomic::Ordering::Relaxed);
         use_now(self);
         self.yaw = old_yaw;
         self.pitch = old_pitch;

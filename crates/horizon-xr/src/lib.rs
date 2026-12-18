@@ -1350,6 +1350,15 @@ pub fn hand_angles(left: bool) -> Option<(f32, f32)> {
     Some(yaw_pitch(body_rotation(s.body_yaw) * rotation))
 }
 
+/// Whether the left controller owns the crosshair: the one whose trigger went down last
+/// does, and the game's pick goes along it.
+pub fn active_hand_left() -> bool {
+    xr_state()
+        .as_ref()
+        .and_then(|x| x.session.as_ref())
+        .is_some_and(|s| s.active_hand == 0)
+}
+
 /// The right controller's grip is squeezed (a shift-click while pointing at a menu).
 pub fn right_grip_held() -> bool {
     xr_state()
@@ -1818,8 +1827,8 @@ pub fn look(yaw: f32) -> Option<(f32, f32)> {
     let mut guard = xr_state();
     let s = guard.as_mut()?.session.as_mut()?;
     // The player faces where the head looks: the camera, what faces it (name tags,
-    // particles), sounds and the head other players see. The right controller only aims
-    // (the game's pick, `xr_aim_dir`).
+    // particles), sounds and the head other players see. The controllers only aim
+    // (the game's pick, `xr_aim`).
     let head = s.head?.0;
     if s.menu_open {
         // The menu stays where it is; the player turns to the head once it closes.
