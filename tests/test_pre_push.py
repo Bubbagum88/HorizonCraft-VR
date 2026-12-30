@@ -142,6 +142,18 @@ class PrePushTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("Public tree check passed.", result.stdout)
 
+    def test_fork_android_launcher_java_is_public(self):
+        self.commit_file("packaging/android/java/dev/horizonlab/horizon/Updater.java",
+                         "package dev.horizonlab.horizon;\n")
+        head = self.commit_file("packaging/android/tests/MsaRaceTest.java", "// fork test\n")
+        self.assert_passed(self.push(self.update("refs/heads/main", head)))
+
+    def test_stray_game_java_is_still_rejected(self):
+        head = self.commit_file("src/net/minecraft/Client.java", "// recovered game code\n")
+        result = self.push(self.update("refs/heads/main", head))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Client.java", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

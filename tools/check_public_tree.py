@@ -21,6 +21,10 @@ def prohibited(path):
     # Original Horizon mod sources may also be tracked.
     if parsed.suffix == ".java" and path.startswith(("mods/horizon/src/", "mods/horizon-lab/src/")):
         return not ("/dev/horizonlab/" in path)
+    # The Android launcher's own Java (dev.horizonlab.horizon sources and its tests) is this fork's
+    # clean code, not recovered game code.
+    if parsed.suffix == ".java" and path.startswith("packaging/android/"):
+        return False
     return (
         bool(parsed.parts and parsed.parts[0] in PRIVATE_ROOTS)
         or parsed.suffix.lower() in PRIVATE_EXTENSIONS
