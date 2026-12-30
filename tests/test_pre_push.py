@@ -143,8 +143,9 @@ class PrePushTests(unittest.TestCase):
         self.assertNotIn("Public tree check passed.", result.stdout)
 
     def test_fork_android_launcher_java_is_public(self):
-        head = self.commit_file("packaging/android/java/dev/horizonlab/horizon/Updater.java",
-                                "package dev.horizonlab.horizon;\n")
+        self.commit_file("packaging/android/java/dev/horizonlab/horizon/Updater.java",
+                         "package dev.horizonlab.horizon;\n")
+        head = self.commit_file("packaging/android/tests/MsaRaceTest.java", "// fork test\n")
         self.assert_passed(self.push(self.update("refs/heads/main", head)))
 
     def test_stray_game_java_is_still_rejected(self):
