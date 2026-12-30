@@ -26,8 +26,10 @@ import org.json.JSONObject;
  * one with the system's package installer (same signing key, so worlds and settings stay).
  */
 final class Updater {
-    static final String RELEASES = "https://github.com/Boboetto/HorizonCraft-VR/releases/latest";
-    private static final String API = "https://api.github.com/repos/Boboetto/HorizonCraft-VR/releases/latest";
+    // This fork's own releases carry the Quest 1 fixes (Adreno driver workaround, VR launch, pacing).
+    // Upstream's APKs are unpatched and crash / open flat on Quest 1, so the updater must point here.
+    static final String RELEASES = "https://github.com/Bubbagum88/horizoncraft-vr/releases/latest";
+    private static final String API = "https://api.github.com/repos/Bubbagum88/horizoncraft-vr/releases/latest";
     private static final String DONE = "dev.horizonlab.horizon.UPDATE_INSTALLED";
 
     /** A newer release: its version and APK. */
@@ -82,6 +84,36 @@ final class Updater {
         }
     }
 
+    /**
+     * The release APK built for this headset. Each release ships two APKs (one for Quest 3 / 3S, one for
+     * Quest 1 / 2), so we must pick the right one by device — a Quest 1 that grabbed the Quest 3 APK would
+     * fail to install (different signing key) or run the wrong build. Matches the "quest3" / "quest1" tag in
+     * the asset name; if names ever change, avoids the other family's build and falls back to the first APK.
+     */
+    static JSONObject pickApk(JSONArray assets) {
+        if (assets == null) return null;
+        boolean q3 = quest3Family();
+        String want = q3 ? "quest3" : "quest1";
+        String avoid = q3 ? "quest1" : "quest3";
+        JSONObject neutral = null, anyApk = null;
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject a = assets.optJSONObject(i);
+            if (a == null) continue;
+            String name = a.optString("name").toLowerCase(java.util.Locale.ROOT);
+            if (!name.endsWith(".apk")) continue;
+            if (anyApk == null) anyApk = a;
+            if (name.contains(want)) return a;
+            if (neutral == null && !name.contains(avoid)) neutral = a;
+        }
+        return neutral != null ? neutral : anyApk;
+    }
+
+    /** Quest 3 and Quest 3S report these device codenames; everything else takes the Quest 1 / 2 build. */
+    private static boolean quest3Family() {
+        String d = (Build.DEVICE + " " + Build.MODEL).toLowerCase(java.util.Locale.ROOT);
+        return d.contains("eureka") || d.contains("panther") || d.contains("quest 3");
+    }
+
     static void check(final Context c, final Found found) {
         final Handler main = new Handler(Looper.getMainLooper());
         new Thread(new Runnable() {
@@ -96,11 +128,10 @@ final class Updater {
                     if (http.getResponseCode() == 200) {
                         JSONObject json = new JSONObject(read(http.getInputStream()));
                         String tag = json.optString("tag_name", "");
-                        JSONArray assets = json.optJSONArray("assets");
-                        for (int i = 0; assets != null && i < assets.length(); i++) {
-                            JSONObject a = assets.getJSONObject(i);
-                            if (a.optString("name").endsWith(".apk") && newer(tag, installed(c))) {
-                                release = new Release(tag, a.optString("browser_download_url"), a.optLong("size"));
+                        if (newer(tag, installed(c))) {
+                            JSONObject apk = pickApk(json.optJSONArray("assets"));
+                            if (apk != null) {
+                                release = new Release(tag, apk.optString("browser_download_url"), apk.optLong("size"));
                             }
                         }
                     }
