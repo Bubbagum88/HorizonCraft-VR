@@ -18,7 +18,7 @@ class RenderHandHookTests(unittest.TestCase):
         dispatch = source[start:end]
         self.assertLess(source.index("if !shown[i]", source.index("fn hand_geometry(")), start)
         self.assertLess(end, source.index("let Some(stack) = item", end))
-        self.assertLess(end, source.index("if let Some(id) = maps::map_id", end))
+        self.assertLess(end, source.index("let Some(id) = maps::map_id", end))
         fixture = r"""
 struct Game { cancel: Option<usize>, calls: Vec<(usize, Option<i32>, f32, f32, f32)> }
 impl Game {
